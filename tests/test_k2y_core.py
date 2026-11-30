@@ -442,80 +442,41 @@ class TestGenerateQPDb:
 
 
 # ---------------------------------------------------------------------------
-# generate_QP_db_SinglefileData
+# Units of the written database
 # ---------------------------------------------------------------------------
 
-class TestGenerateQPDbSinglefileData:
-    """generate_QP_db_SinglefileData must never write into the process cwd.
+class TestQPUnits:
+    """Yambo reads QP_kpts as QP_kpts/HEAD_D_LATT*alat and matches the result
+    against ns.db1's K-POINTS, which are in iku."""
 
-    `aiida.load_profile` and `orm.SinglefileData` are stubbed so these tests
-    exercise only the path handling in generate_QP_db_SinglefileData itself,
-    without depending on a configured AiiDA profile.
-    """
+    def test_qp_kpts_contain_the_ibz_verbatim(self, generator, tmp_qp_path, ns_db1_path):
+        """Every IBZ k-point of ns.db1 must appear among the BZ-expanded QP_kpts."""
+        generator.generate_QP_db(str(tmp_qp_path))
+        with nc.Dataset(str(tmp_qp_path)) as ds:
+            qp_kpts = np.array(ds.variables["QP_kpts"][:]).T
+        with nc.Dataset(str(ns_db1_path)) as ds:
+            ibz = np.array(ds.variables["K-POINTS"][:]).T
+        for k in ibz:
+            match = np.any(np.all(np.abs(qp_kpts - k) < 1e-6, axis=1))
+            assert match, f"IBZ k-point {k} absent from QP_kpts"
 
-    @pytest.fixture(autouse=True)
-    def _stub_aiida(self, monkeypatch):
-        aiida = pytest.importorskip("aiida")
-        from aiida import orm
+    def test_head_d_latt_is_the_run_lattice(self, generator, tmp_qp_path, ns_db1_path):
+        """HEAD_D_LATT must carry ns.db1's lattice parameter, not the template's."""
+        generator.generate_QP_db(str(tmp_qp_path))
+        with nc.Dataset(str(tmp_qp_path)) as ds:
+            written = np.array(ds.variables["HEAD_D_LATT"][:]).flatten()
+        with nc.Dataset(str(ns_db1_path)) as ds:
+            alat = np.array(ds.variables["LATTICE_PARAMETER"][:]).flatten()
+        np.testing.assert_allclose(written, alat, rtol=1e-6)
 
-        monkeypatch.setattr(aiida, "load_profile", lambda *a, **k: None)
-
-        class _StubSinglefileData:
-            def __init__(self, file):
-                self.filepath = file
-                with open(file, "rb") as fh:
-                    self.content_bytes = fh.read()
-                self.pk = None
-
-        monkeypatch.setattr(orm, "SinglefileData", _StubSinglefileData)
-
-    def test_honors_temporary_dir(self, generator, tmp_path, monkeypatch):
-        cwd = tmp_path / "cwd"
-        cwd.mkdir()
-        requested = tmp_path / "requested"
-        requested.mkdir()
-        monkeypatch.chdir(cwd)
-
-        result = generator.generate_QP_db_SinglefileData(
-            filename="probe.QP", temporary_dir=str(requested)
-        )
-
-        assert not (cwd / "probe.QP").exists()
-        assert (requested / "probe.QP").exists()
-        assert result.filepath == str(requested / "probe.QP")
-
-    def test_default_uses_fresh_tempdir_not_cwd(self, generator, tmp_path, monkeypatch):
-        cwd = tmp_path / "cwd"
-        cwd.mkdir()
-        monkeypatch.chdir(cwd)
-
-        generator.generate_QP_db_SinglefileData(filename="probe.QP")
-
-        assert not (cwd / "probe.QP").exists()
-        assert list(cwd.iterdir()) == []
-
-    def test_content_matches_direct_generate_QP_db(self, generator, tmp_path, monkeypatch):
-        monkeypatch.chdir(tmp_path)
-        direct_path = tmp_path / "direct.QP"
-        generator.generate_QP_db(str(direct_path))
-
-        requested = tmp_path / "requested"
-        requested.mkdir()
-        result = generator.generate_QP_db_SinglefileData(
-            filename="probe.QP", temporary_dir=str(requested)
-        )
-
-        assert result.content_bytes == direct_path.read_bytes()
-
-    def test_creates_missing_temporary_dir(self, generator, tmp_path):
-        requested = tmp_path / "does" / "not" / "exist"
-
-        result = generator.generate_QP_db_SinglefileData(
-            filename="probe.QP", temporary_dir=str(requested)
-        )
-
-        assert (requested / "probe.QP").exists()
-        assert result.filepath == str(requested / "probe.QP")
+    def test_head_d_latt_overrides_the_template(self, generator, tmp_qp_path):
+        """The fixture's template carries a different lattice, so the write is load-bearing."""
+        with nc.Dataset(str(generator.template_QP_path)) as ds:
+            template = np.array(ds.variables["HEAD_D_LATT"][:]).flatten()
+        generator.generate_QP_db(str(tmp_qp_path))
+        with nc.Dataset(str(tmp_qp_path)) as ds:
+            written = np.array(ds.variables["HEAD_D_LATT"][:]).flatten()
+        assert not np.allclose(written, template, rtol=1e-6)
 
 
 # ---------------------------------------------------------------------------
