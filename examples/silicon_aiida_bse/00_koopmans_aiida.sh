@@ -23,7 +23,7 @@
 #
 # Requirements
 # ------------
-#   - koopmans installed and in PATH
+#   - koopmans installed and in PATH  (pip install "k2y[legacy]")
 #   - AiiDA daemon running       (verdi daemon start)
 #   - Codes registered in AiiDA  (labels must match inputs/aiida_engine.json)
 #   - Pseudopotentials installed (PseudoDojo/0.4/LDA/SR/standard/upf)
