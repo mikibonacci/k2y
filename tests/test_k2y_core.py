@@ -245,6 +245,115 @@ class TestGenerateMappings:
         with pytest.raises(ValueError, match="Missing required inputs"):
             gen.generate_mappings()
 
+    def test_unmatched_kpoint_raises_instead_of_reusing_previous_match(
+        self, ns_db1_path, kcw_out_path, scf_in_path
+    ):
+        """A KCW k-point grid that cannot supply every ns.db1 full-BZ k-point
+        must raise, not silently carry over the previous k-point's match.
+
+        Si.scf.in lists the 8 points of a 2x2x2 mesh (crystal components in
+        {0, 0.5}) while ns.db1's 8 irreducible points expand to the 64
+        points of a 4x4x4 mesh (crystal components in {0, 0.25, 0.5, 0.75}),
+        so several full-BZ k-points genuinely have no counterpart in
+        kpoints_grid_kcw. Before the fix, the loop variable holding the
+        match index was never reset per iteration, so an unmatched k-point
+        silently reused whichever earlier k-point last matched, duplicating
+        its Koopmans eigenvalues without any warning or error.
+        """
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            gen = KcwQpDatabaseGenerator(ns_db1=str(ns_db1_path))
+        gen.set_koopmans_eval(path=str(kcw_out_path))
+        gen.set_kpoints_from_pwinput(str(scf_in_path))
+        with pytest.raises(RuntimeError, match="no match in kpoints_grid_kcw"):
+            gen.generate_mappings()
+
+
+# ---------------------------------------------------------------------------
+# SERIAL_NUMBER (must come from the SAVE directory, never from the template)
+# ---------------------------------------------------------------------------
+
+class TestSerialNumber:
+
+    def test_matches_save_directory(self, generator, data_dir):
+        """The mapped SERIAL_NUMBER must equal ndb.gops'/ndb.kindx's, not the template's."""
+        with nc.Dataset(str(data_dir / "ndb.gops")) as db:
+            save_serial = np.array(db.variables["SERIAL_NUMBER"][:], dtype=np.float32)
+        with nc.Dataset(generator.template_QP_path) as db:
+            template_serial = np.array(db.variables["SERIAL_NUMBER"][:], dtype=np.float32)
+
+        mapped_serial = np.array(generator.mapped_vars["SERIAL_NUMBER"], dtype=np.float32)
+        assert np.array_equal(mapped_serial, save_serial)
+        assert not np.array_equal(mapped_serial, template_serial)
+
+    def test_written_db_matches_save_directory(self, generator, tmp_qp_path, data_dir):
+        """generate_QP_db must write the SAVE's SERIAL_NUMBER, not the template's."""
+        generator.generate_QP_db(str(tmp_qp_path))
+        with nc.Dataset(str(data_dir / "ndb.gops")) as db:
+            save_serial = np.array(db.variables["SERIAL_NUMBER"][:], dtype=np.float32)
+        with nc.Dataset(str(tmp_qp_path)) as db:
+            written_serial = np.array(db.variables["SERIAL_NUMBER"][:], dtype=np.float32)
+        assert np.array_equal(written_serial, save_serial)
+
+    def test_raises_without_gops_or_kindx(self, ns_db1_path, tmp_path):
+        """Without ndb.gops/ndb.kindx alongside ns.db1, mapping must raise rather
+        than silently leave the template's own SERIAL_NUMBER to be written."""
+        import shutil
+        save_dir = tmp_path / "SAVE"
+        save_dir.mkdir()
+        shutil.copy(ns_db1_path, save_dir / "ns.db1")
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            gen = KcwQpDatabaseGenerator(ns_db1=str(save_dir / "ns.db1"))
+            gen.set_koopmans_eval(
+                path=str(ns_db1_path.parent / "Si.kcw-ham_proj.out"))
+            gen.set_kpoints_from_pwinput(str(ns_db1_path.parent / "Si.scf.in"))
+            with pytest.raises(RuntimeError, match="SERIAL_NUMBER"):
+                gen.generate_mappings()
+
+    def test_stored_serial_number_used_without_save_dir(self, ns_db1_path, data_dir):
+        """generate_mappings must use a self.serial_number stashed by
+        from_aiida even after the SAVE directory that backed it is gone."""
+        with nc.Dataset(str(data_dir / "ndb.kindx")) as db:
+            save_serial = np.array(db.variables["SERIAL_NUMBER"][:], dtype=np.float32)
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            gen = KcwQpDatabaseGenerator(ns_db1=str(ns_db1_path))
+            gen.set_koopmans_eval(
+                path=str(ns_db1_path.parent / "Si.kcw-ham_proj.out"))
+            gen.set_kpoints_from_pwinput(str(ns_db1_path.parent / "Si.scf.in"))
+
+        # Simulate from_aiida: the temporary SAVE directory is already
+        # cleaned up, but the SERIAL_NUMBER it read is stashed on the
+        # instance.
+        gen.save_dir = None
+        gen.serial_number = save_serial
+
+        gen.generate_mappings()
+
+        mapped_serial = np.array(gen.mapped_vars["SERIAL_NUMBER"], dtype=np.float32)
+        assert np.array_equal(mapped_serial, save_serial)
+
+    def test_serial_number_argument_bypasses_lookup(self, ns_db1_path, tmp_path):
+        """serial_number= must map straight through without reading ndb.gops/ndb.kindx."""
+        import shutil
+        save_dir = tmp_path / "SAVE"
+        save_dir.mkdir()
+        shutil.copy(ns_db1_path, save_dir / "ns.db1")
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            gen = KcwQpDatabaseGenerator(ns_db1=str(save_dir / "ns.db1"))
+            gen.set_koopmans_eval(
+                path=str(ns_db1_path.parent / "Si.kcw-ham_proj.out"))
+            gen.set_kpoints_from_pwinput(str(ns_db1_path.parent / "Si.scf.in"))
+            gen.generate_mappings(serial_number=42)
+
+        mapped_serial = np.array(gen.mapped_vars["SERIAL_NUMBER"], dtype=np.float32)
+        assert np.array_equal(mapped_serial, np.array(42, dtype=np.float32))
+
 
 # ---------------------------------------------------------------------------
 # verify_mappings
@@ -330,6 +439,83 @@ class TestGenerateQPDb:
         with nc.Dataset(str(tmp_qp_path)) as ds:
             im_part = ds.variables["QP_E"][:, 1]
         np.testing.assert_array_equal(im_part, 0.0)
+
+
+# ---------------------------------------------------------------------------
+# generate_QP_db_SinglefileData
+# ---------------------------------------------------------------------------
+
+class TestGenerateQPDbSinglefileData:
+    """generate_QP_db_SinglefileData must never write into the process cwd.
+
+    `aiida.load_profile` and `orm.SinglefileData` are stubbed so these tests
+    exercise only the path handling in generate_QP_db_SinglefileData itself,
+    without depending on a configured AiiDA profile.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _stub_aiida(self, monkeypatch):
+        aiida = pytest.importorskip("aiida")
+        from aiida import orm
+
+        monkeypatch.setattr(aiida, "load_profile", lambda *a, **k: None)
+
+        class _StubSinglefileData:
+            def __init__(self, file):
+                self.filepath = file
+                with open(file, "rb") as fh:
+                    self.content_bytes = fh.read()
+                self.pk = None
+
+        monkeypatch.setattr(orm, "SinglefileData", _StubSinglefileData)
+
+    def test_honors_temporary_dir(self, generator, tmp_path, monkeypatch):
+        cwd = tmp_path / "cwd"
+        cwd.mkdir()
+        requested = tmp_path / "requested"
+        requested.mkdir()
+        monkeypatch.chdir(cwd)
+
+        result = generator.generate_QP_db_SinglefileData(
+            filename="probe.QP", temporary_dir=str(requested)
+        )
+
+        assert not (cwd / "probe.QP").exists()
+        assert (requested / "probe.QP").exists()
+        assert result.filepath == str(requested / "probe.QP")
+
+    def test_default_uses_fresh_tempdir_not_cwd(self, generator, tmp_path, monkeypatch):
+        cwd = tmp_path / "cwd"
+        cwd.mkdir()
+        monkeypatch.chdir(cwd)
+
+        generator.generate_QP_db_SinglefileData(filename="probe.QP")
+
+        assert not (cwd / "probe.QP").exists()
+        assert list(cwd.iterdir()) == []
+
+    def test_content_matches_direct_generate_QP_db(self, generator, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        direct_path = tmp_path / "direct.QP"
+        generator.generate_QP_db(str(direct_path))
+
+        requested = tmp_path / "requested"
+        requested.mkdir()
+        result = generator.generate_QP_db_SinglefileData(
+            filename="probe.QP", temporary_dir=str(requested)
+        )
+
+        assert result.content_bytes == direct_path.read_bytes()
+
+    def test_creates_missing_temporary_dir(self, generator, tmp_path):
+        requested = tmp_path / "does" / "not" / "exist"
+
+        result = generator.generate_QP_db_SinglefileData(
+            filename="probe.QP", temporary_dir=str(requested)
+        )
+
+        assert (requested / "probe.QP").exists()
+        assert result.filepath == str(requested / "probe.QP")
 
 
 # ---------------------------------------------------------------------------

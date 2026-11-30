@@ -39,6 +39,25 @@ QP_DATABASE_DIMENSIONS = {
     'KPTS_DIM_Y': 'D_0000000007',
 }
 
+
+def _read_serial_number(save_dir: Union[str, Path]) -> Optional[np.ndarray]:
+    """Read SERIAL_NUMBER from a SAVE directory's ndb.gops or ndb.kindx.
+
+    Returns None if neither file exists or carries the variable.
+    """
+    save_dir = Path(save_dir)
+    number = None
+    for candidate in ('ndb.gops', 'ndb.kindx'):
+        candidate_path = save_dir / candidate
+        if candidate_path.exists():
+            with nc.Dataset(str(candidate_path)) as db:
+                if 'SERIAL_NUMBER' in db.variables:
+                    number = np.array(db.variables['SERIAL_NUMBER'][:], dtype=np.float32)
+            if number is not None:
+                break
+    return number
+
+
 class KcwQpDatabaseGenerator:
     """
     Generator for Yambo QP databases from Koopmans eigenvalues.
@@ -773,7 +792,7 @@ class KcwQpDatabaseGenerator:
         
         return kpoints, kpoints_type
     
-    def generate_mappings(self, time_rev:bool=True, brute_force:bool=True, QP_E_consistent_QP_Eo=False) -> None:
+    def generate_mappings(self, time_rev:bool=True, brute_force:bool=True, QP_E_consistent_QP_Eo=False, serial_number: Optional[int] = None) -> None:
         """
         Generate k-point and eigenvalue mappings between KCW and Yambo grids.
         
@@ -803,7 +822,11 @@ class KcwQpDatabaseGenerator:
             coordinates. If direct matching and time-reversal both fail, this tries
             to match |k_x|, |k_y|, |k_z| independently. This is a last resort for
             grids that differ by sign conventions or symmetry operations.
-        
+        serial_number : int, optional
+            SAVE directory's SERIAL_NUMBER, to use instead of the number
+            stashed on this instance (by `from_aiida`) or read from
+            ndb.gops/ndb.kindx. Set this when neither is available.
+
         Attributes Set
         --------------
         ns_db1_evalues : np.ndarray
@@ -951,9 +974,11 @@ class KcwQpDatabaseGenerator:
         eigenvalues_KS = np.zeros((n_kpoints_yambo, n_bands))
 
         logger.info("Mapping k-points between KCW and Yambo grids...")
-        matched_kpoints = 0
         for k in range(n_kpoints_yambo):
             # expanded_kpoints[k] is the k-th full-BZ kpoint (already in the right coordinate system)
+            # Reset for every iteration: if no branch below finds a match, `where`
+            # must not carry over the previous k-point's index.
+            where = None
             where_first = np.where(np.all(np.abs(self.kpoints_grid_kcw - expanded_kpoints[k])<DEFAULT_KPOINT_TOLERANCE, axis=1))[0]
             if len(where_first) == 0:
                 logger.debug(f"K-point {k} not found directly, trying expanded grid...")
@@ -982,6 +1007,19 @@ class KcwQpDatabaseGenerator:
             else:
                 logger.debug(f"K-point {k} found directly in the KCW kpoints grid")
                 where = where_first[0]
+
+            if where is None:
+                methods_tried = ["direct"]
+                if time_rev:
+                    methods_tried.append("time-reversal")
+                if brute_force:
+                    methods_tried.append("brute-force")
+                raise RuntimeError(
+                    f"K-point {k} (coordinates {expanded_kpoints[k]}) has no match in "
+                    f"kpoints_grid_kcw after {', '.join(methods_tried)} matching. "
+                    "The KCW k-point grid must cover every k-point of the ns.db1 mesh."
+                )
+
             #new_KS[k,:] = self.eigenvalues_KS[where,:]
             #new_KI[k,:] = self.eigenvalues_KI[where,:]
             if QP_E_consistent_QP_Eo:
@@ -1061,21 +1099,33 @@ class KcwQpDatabaseGenerator:
         "PARS":PARS,
         }
 
-        # Inject the SERIAL_NUMBER from the SAVE directory so Yambo can
-        # match the ndb.QP to its own databases (ndb.gops / ndb.kindx).
+        # Read the SAVE directory's own SERIAL_NUMBER (from ndb.gops or
+        # ndb.kindx; ns.db1 does not carry one) so Yambo can match the
+        # ndb.QP to its own databases. Leaving this unset would make
+        # generate_QP_db fall back to the template file's SERIAL_NUMBER,
+        # which Yambo rejects as a mismatch against the SAVE it reads
+        # alongside. `from_aiida` reads this while its temporary SAVE
+        # directory exists and stashes it as `self.serial_number`, since
+        # the directory is gone by the time this method runs.
         save_dir = getattr(self, 'save_dir', None)
-        if save_dir is not None:
-            for candidate in ('ndb.gops', 'ndb.kindx'):
-                candidate_path = save_dir / candidate
-                if candidate_path.exists():
-                    try:
-                        with nc.Dataset(str(candidate_path)) as _db:
-                            if 'SERIAL_NUMBER' in _db.variables:
-                                self.mapped_vars['SERIAL_NUMBER'] = \
-                                    np.array(_db.variables['SERIAL_NUMBER'][:], dtype=np.float32)
-                        break
-                    except Exception:
-                        pass
+        stored_serial_number = getattr(self, 'serial_number', None)
+        if serial_number is not None:
+            mapped_serial_number = np.array(serial_number, dtype=np.float32)
+        elif stored_serial_number is not None:
+            mapped_serial_number = np.array(stored_serial_number, dtype=np.float32)
+        elif save_dir is not None:
+            mapped_serial_number = _read_serial_number(save_dir)
+        else:
+            mapped_serial_number = None
+
+        if mapped_serial_number is None:
+            raise RuntimeError(
+                "Could not read SERIAL_NUMBER from the SAVE directory "
+                f"(checked {save_dir}/ndb.gops and {save_dir}/ndb.kindx). "
+                "Retrieve SAVE/ndb.kindx alongside ns.db1 from the yambo "
+                "setup run, or pass serial_number= explicitly."
+            )
+        self.mapped_vars['SERIAL_NUMBER'] = mapped_serial_number
 
         # This mapping is done onto template.QPs. You should always use them!!!
         # TODO: generalize this, to read from whatever template.QP you want.
@@ -1325,19 +1375,34 @@ class KcwQpDatabaseGenerator:
     def generate_QP_db_SinglefileData(self, filename:str="output.QP", temporary_dir:str=None):
         """
         This method is to be used with the SinglefileData class of AiiDA.
-        
-        Need to do this in a tempfile, if we want to use the workflow.
+
+        Writes the QP database under `temporary_dir` when given, or under a
+        fresh temporary directory otherwise, so a daemon worker's current
+        working directory is never used and never left holding the file.
+        `orm.SinglefileData` copies the file content into the AiiDA
+        repository on construction, so the directory can be discarded once
+        this method returns.
         """
         from aiida import orm, load_profile
         load_profile()
-        
+
         import os
-        
-        self.generate_QP_db(output_filename=filename)
-        new_db = orm.SinglefileData(file=os.path.abspath(filename))
+        import tempfile
+
+        def _write_and_wrap(directory):
+            output_path = os.path.join(directory, filename)
+            self.generate_QP_db(output_filename=output_path)
+            return orm.SinglefileData(file=os.path.abspath(output_path))
+
+        if temporary_dir is not None:
+            os.makedirs(temporary_dir, exist_ok=True)
+            new_db = _write_and_wrap(temporary_dir)
+        else:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                new_db = _write_and_wrap(tmpdir)
         #new_db.store()
         print(f"SinglefileData created, pk={new_db.pk}.")
-        
+
         return new_db
     
 
@@ -1383,18 +1448,27 @@ class KcwQpDatabaseGenerator:
         
         yambocalculation = orm.load_node(yambo_node_pk)
         kcwcalculation = orm.load_node(kcw_node_pk) if kcw_node_pk else None
-        
-        with tempfile.TemporaryDirectory() as dirpath: # actually skippable...
-            # Open the output file from the AiiDA storage and copy content to the temporary file
-            for filename in yambocalculation.outputs.retrieved.base.repository.list_object_names():
-                if 'ns.db1' in filename:
-                    # Create the file with the desired name
-                    temp_file = pathlib.Path(dirpath) / "ns.db1"
-                    with yambocalculation.outputs.retrieved.open(filename, 'rb') as handle:
-                        temp_file.write_bytes(handle.read())
-                    
-                    kcwqpdatabaseGenerator = cls(ns_db1=temp_file, template_QP_path=template_QP_path, spin=spin)
-                    
+
+        with tempfile.TemporaryDirectory() as dirpath:
+            retrieved = yambocalculation.outputs.retrieved
+            retrieved_names = retrieved.base.repository.list_object_names()
+            for save_filename in ('ns.db1', 'ndb.gops', 'ndb.kindx'):
+                for filename in retrieved_names:
+                    if save_filename in filename:
+                        temp_file = pathlib.Path(dirpath) / save_filename
+                        with retrieved.open(filename, 'rb') as handle:
+                            temp_file.write_bytes(handle.read())
+                        break
+
+            kcwqpdatabaseGenerator = cls(
+                ns_db1=pathlib.Path(dirpath) / "ns.db1", template_QP_path=template_QP_path, spin=spin)
+
+            # ndb.gops/ndb.kindx only exist alongside ns.db1 while this
+            # directory is alive; read the SAVE directory's SERIAL_NUMBER
+            # now and stash it on the instance so generate_mappings can
+            # use it after the directory is cleaned up.
+            kcwqpdatabaseGenerator.serial_number = _read_serial_number(dirpath)
+
             if qp_template_node:
                 filename = "ndb.QP"
                 temp_file = pathlib.Path(dirpath) / filename
