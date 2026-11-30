@@ -24,12 +24,10 @@ dependencies = [
     "numpy>=1.20.0",
     "click>=8.0.0",
     "netCDF4>=1.5.0",
-    "ase>=3.22.0",       # base ASE; k2y requires ase-koopmans (fork) — see below
+    "ase>=3.22.0",
     "xarray>=0.16.0",
     "importlib_resources>=5.0.0",
-    "ase-koopmans @ git+https://github.com/mikibonacci/ase_koopmans.git@add/pKI_diag#egg=ase-koopmans",
-    "yambopy>=0.7.1",
-    "koopmans @ git+https://github.com/mikibonacci/koopmans.git@aiida/kcp",
+    "yambopy @ git+https://github.com/mikibonacci/yambopy.git@aiida-parsing#egg=yambopy",
 ]
 
 [project.urls]
@@ -37,6 +35,13 @@ dependencies = [
 "Bug Tracker" = "https://github.com/mikibonacci/k2y/issues"
 
 [project.optional-dependencies]
+# Needed only for KcwQpDatabaseGenerator.set_koopmans_eval's file-path route,
+# which reads a kcw.x output file directly via ase_koopmans.io. The AiiDA
+# route (KcwQpDatabaseGenerator.from_aiida) reads pre-parsed output_parameters
+# and never imports ase_koopmans.
+legacy = [
+    "ase-koopmans @ git+https://github.com/mikibonacci/ase_koopmans.git@add/pKI_diag#egg=ase-koopmans",
+]
 aiida = [
     "aiida-core>=2.0",
     "aiida-koopmans @ git+https://github.com/mikibonacci/aiida-koopmans.git@working/before/refactoring#egg=aiida-koopmans",
@@ -45,6 +50,7 @@ aiida = [
 testing = [
     "pytest>=7.0",
     "pytest-cov",
+    "k2y[legacy]",  # the shared test fixture reads a kcw.x output file from a path
 ]
 dev = [
     "k2y[testing]",
