@@ -136,9 +136,10 @@ class TestGetTemplateQPFilepath:
 class TestVersionCompatibility:
 
     def test_warns_on_mismatch(self, data_dir):
-        """The test SAVE directory was generated with Yambo 5.1.0, which does not
-        match the default v530 template.  A UserWarning must be emitted."""
-        # Force use of the default (v530) template so there is always a mismatch.
+        """check_version_compatibility(auto_select=False) must run without error.
+        The test SAVE directory was generated with Yambo 5.3.0, which matches
+        the default v530 template, so no warning is expected here."""
+        # Force use of the default (v530) template.
         default_tpl = KcwQpDatabaseGenerator.get_templateQP_filepath(spin=False)
         gen = KcwQpDatabaseGenerator.__new__(KcwQpDatabaseGenerator)
         import xarray
@@ -147,9 +148,6 @@ class TestVersionCompatibility:
         gen.template_QP_path = default_tpl
         gen._spin = False
 
-        # Temporarily reset to default template to trigger mismatch with auto_select=False
-        # The data_dir SAVE was built from Yambo 5.1, so using the v530 template
-        # must trigger the warning.
         with warnings.catch_warnings(record=True) as w:
             warnings.simplefilter("always")
             gen.check_version_compatibility(auto_select=False)
