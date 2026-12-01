@@ -14,11 +14,6 @@ The following Python packages are **not on PyPI**:
 |---|---|---|
 | `ase-koopmans` | `https://github.com/mikibonacci/ase_koopmans` branch `add/pKI_diag` | Koopmans fork of ASE. Optional: only needed to read a kcw.x output file from a path, and installed by the `legacy` extra (see below) |
 | `koopmans` | `https://github.com/mikibonacci/koopmans` branch `aiida/kcp` | Koopmans fork. Optional: only needed to run the example scripts (e.g. `00_koopmans_aiida.sh`), and installed by the `legacy` extra (see below) |
-| `yambopy` | `https://github.com/yambo-code/yambopy` branch `aiida-parsing` | Python interface to Yambo |
-
-```bash
-pip install git+https://github.com/yambo-code/yambopy.git@aiida-parsing#egg=yambopy
-```
 
 ## Installation
 
