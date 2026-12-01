@@ -4,8 +4,8 @@ Tests for the core KcwQpDatabaseGenerator pipeline:
   generate_mappings, verify_mappings, generate_QP_db, summary.
 
 Expected values are derived from the bulk-silicon test fixture (2×2×2 grid,
-Yambo 5.1, 20 bands).  The full BZ contains 64 k-points (8 IBZ → 64 after
-symmetry expansion).
+Yambo 5.3, 20 bands).  The kcw.x run lists all 8 k-points of the mesh; ns.db1
+holds 3 irreducible k-points, which symmetry expands to the same 8.
 """
 import warnings
 
@@ -16,10 +16,10 @@ import pytest
 from k2y.k2y import KcwQpDatabaseGenerator
 
 # Expected values for the Si 2×2×2 fixture
-N_IBZ_KPTS  = 8
-N_FULL_KPTS = 64
+N_KCW_KPTS  = 8                       # k-points listed in Si.scf.in
+N_FULL_KPTS = 8                       # ns.db1's 3 IBZ points, expanded
 N_BANDS     = 20
-N_STATES    = N_FULL_KPTS * N_BANDS  # 1280
+N_STATES    = N_FULL_KPTS * N_BANDS  # 160
 TOP_VALENCE = 4                       # 1-based (Si has 4 valence bands)
 KI_GAP_K1   = 3.476                   # eV, rounded to 3 d.p.
 TOL_EV      = 5e-3                    # comparison tolerance in eV
@@ -146,7 +146,7 @@ class TestSetKoopmanEval:
         # After reshaping (done in generate_mappings) bands = N_BANDS
         # Before mappings, eigenvalues are flat or 2-D; just check total size.
         total = gen.eigenvalues_KI.size
-        assert total == N_IBZ_KPTS * N_BANDS
+        assert total == N_KCW_KPTS * N_BANDS
 
 
 # ---------------------------------------------------------------------------
@@ -167,7 +167,7 @@ class TestSetKpointsFromPwinput:
             warnings.simplefilter("ignore")
             gen = KcwQpDatabaseGenerator(ns_db1=str(ns_db1_path))
         gen.set_kpoints_from_pwinput(str(scf_in_path))
-        assert gen.kpoints_grid_kcw.shape[0] == N_IBZ_KPTS
+        assert gen.kpoints_grid_kcw.shape[0] == N_KCW_KPTS
 
     def test_kpoints_type(self, ns_db1_path, scf_in_path):
         with warnings.catch_warnings():
@@ -246,25 +246,38 @@ class TestGenerateMappings:
             gen.generate_mappings()
 
     def test_unmatched_kpoint_raises_instead_of_reusing_previous_match(
-        self, ns_db1_path, kcw_out_path, scf_in_path
+        self, ns_db1_path, kcw_out_path, scf_in_path, tmp_path
     ):
         """A KCW k-point grid that cannot supply every ns.db1 full-BZ k-point
         must raise, not silently carry over the previous k-point's match.
 
-        Si.scf.in lists the 8 points of a 2x2x2 mesh (crystal components in
-        {0, 0.5}) while ns.db1's 8 irreducible points expand to the 64
-        points of a 4x4x4 mesh (crystal components in {0, 0.25, 0.5, 0.75}),
-        so several full-BZ k-points genuinely have no counterpart in
-        kpoints_grid_kcw. Before the fix, the loop variable holding the
-        match index was never reset per iteration, so an unmatched k-point
-        silently reused whichever earlier k-point last matched, duplicating
-        its Koopmans eigenvalues without any warning or error.
+        The pw.x input is rewritten so that the three X-type points of the
+        2x2x2 mesh (two crystal components equal to 0.5) move off the mesh.
+        No point of that star is then left in kpoints_grid_kcw, under any of
+        the direct, time-reversal or brute-force matches, while Gamma and
+        the L-type points still match. Before the fix, the loop variable
+        holding the match index was never reset per iteration, so an
+        unmatched k-point silently reused whichever earlier k-point last
+        matched, duplicating its Koopmans eigenvalues without any warning
+        or error.
         """
+        off_mesh = {
+            "0.00000000  0.50000000  0.50000000": "0.00000000  0.25000000  0.25000000",
+            "0.50000000  0.00000000  0.50000000": "0.25000000  0.00000000  0.25000000",
+            "0.50000000  0.50000000  0.00000000": "0.25000000  0.25000000  0.00000000",
+        }
+        pwin = scf_in_path.read_text()
+        for on, off in off_mesh.items():
+            assert pwin.count(on) == 1
+            pwin = pwin.replace(on, off)
+        broken_pwin = tmp_path / "Si.scf.in"
+        broken_pwin.write_text(pwin)
+
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             gen = KcwQpDatabaseGenerator(ns_db1=str(ns_db1_path))
         gen.set_koopmans_eval(path=str(kcw_out_path))
-        gen.set_kpoints_from_pwinput(str(scf_in_path))
+        gen.set_kpoints_from_pwinput(str(broken_pwin))
         with pytest.raises(RuntimeError, match="no match in kpoints_grid_kcw"):
             gen.generate_mappings()
 
@@ -495,7 +508,7 @@ class TestSummary:
 
     def test_summary_contains_kpoints(self, generator):
         s = generator.summary()
-        assert str(N_IBZ_KPTS) in s or str(N_FULL_KPTS) in s
+        assert str(N_KCW_KPTS) in s or str(N_FULL_KPTS) in s
 
     def test_summary_contains_mappings_yes(self, generator):
         s = generator.summary()

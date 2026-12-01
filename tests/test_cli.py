@@ -11,7 +11,7 @@ from click.testing import CliRunner
 
 from k2y.cli import main
 
-N_FULL_KPTS = 64
+N_FULL_KPTS = 8
 N_BANDS     = 20
 N_STATES    = N_FULL_KPTS * N_BANDS
 

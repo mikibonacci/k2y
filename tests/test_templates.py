@@ -134,46 +134,44 @@ class TestGetTemplateQPFilepath:
 # ---------------------------------------------------------------------------
 
 class TestVersionCompatibility:
+    """The test SAVE directory was generated with Yambo 5.3.0. Pairing it with the
+    bundled 5.1.0 template drives check_version_compatibility down its mismatch
+    branch, where the closer bundled template (template_v530.QP) is found."""
 
-    def test_warns_on_mismatch(self, data_dir):
-        """The test SAVE directory was generated with Yambo 5.1.0, which does not
-        match the default v530 template.  A UserWarning must be emitted."""
-        # Force use of the default (v530) template so there is always a mismatch.
-        default_tpl = KcwQpDatabaseGenerator.get_templateQP_filepath(spin=False)
-        gen = KcwQpDatabaseGenerator.__new__(KcwQpDatabaseGenerator)
+    @staticmethod
+    def _generator_with_template(data_dir, template_name):
         import xarray
+        templates = {t["name"]: t for t in KcwQpDatabaseGenerator.list_bundled_templates()}
+        gen = KcwQpDatabaseGenerator.__new__(KcwQpDatabaseGenerator)
         gen.ns_db1 = xarray.open_dataset(str(data_dir / "ns.db1"), engine="netcdf4")
         gen.save_dir = data_dir
-        gen.template_QP_path = default_tpl
+        gen.template_QP_path = templates[template_name]["path"]
         gen._spin = False
+        return gen
 
-        # Temporarily reset to default template to trigger mismatch with auto_select=False
-        # The data_dir SAVE was built from Yambo 5.1, so using the v530 template
-        # must trigger the warning.
+    def test_warns_on_mismatch(self, data_dir):
+        """With auto_select=False a mismatch is reported, naming the closer bundled
+        template, and the template in use is left alone."""
+        gen = self._generator_with_template(data_dir, "template_v510.QP")
+
         with warnings.catch_warnings(record=True) as w:
             warnings.simplefilter("always")
             gen.check_version_compatibility(auto_select=False)
 
         user_warnings = [x for x in w if issubclass(x.category, UserWarning)]
-        # If versions happen to match exactly nothing is warned – that's fine too
-        # as long as the code does not crash.
-        assert isinstance(user_warnings, list)
+        assert len(user_warnings) == 1
+        message = str(user_warnings[0].message)
+        assert "minor version mismatch" in message
+        assert "template_v530.QP" in message
+        assert Path(str(gen.template_QP_path)).name == "template_v510.QP"
 
     def test_auto_select_updates_template(self, data_dir):
-        """With auto_select=True, the template path must change to the best match."""
-        import xarray
-        from pathlib import Path
+        """With auto_select=True the template switches to the closer bundled one."""
+        gen = self._generator_with_template(data_dir, "template_v510.QP")
 
-        default_tpl = KcwQpDatabaseGenerator.get_templateQP_filepath(spin=False)
-        gen = KcwQpDatabaseGenerator.__new__(KcwQpDatabaseGenerator)
-        gen.ns_db1 = xarray.open_dataset(str(data_dir / "ns.db1"), engine="netcdf4")
-        gen.save_dir = data_dir
-        gen.template_QP_path = default_tpl
-        gen._spin = False
-
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
             gen.check_version_compatibility(auto_select=True)
 
-        # The check must have run without exception.
-        assert Path(str(gen.template_QP_path)).exists()
+        assert Path(str(gen.template_QP_path)).name == "template_v530.QP"
+        assert any("Switched to it automatically" in str(x.message) for x in w)
