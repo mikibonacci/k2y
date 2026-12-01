@@ -8,16 +8,15 @@ k2y requires:
 - A working installation of [Quantum ESPRESSO](https://www.quantum-espresso.org/) (for `pw.x` and `kcw.x`)
 - A working installation of [Yambo](https://www.yambo-code.eu/) (for `p2y` and `yambo`)
 
-The following Python packages are **not on PyPI**:
-
-| Package | Source | Notes |
-|---|---|---|
-| `ase-koopmans` | `https://github.com/mikibonacci/ase_koopmans` branch `add/pKI_diag` | Koopmans fork of ASE. Optional: only needed to read a kcw.x output file from a path, and installed by the `legacy` extra (see below) |
-| `koopmans` | `https://github.com/mikibonacci/koopmans` branch `aiida/kcp` | Koopmans fork. Optional: only needed to run the example scripts (e.g. `00_koopmans_aiida.sh`), and installed by the `legacy` extra (see below) |
-
 ## Installation
 
-### From source (recommended)
+### From PyPI
+
+```bash
+pip install k2y
+```
+
+### From source
 
 ```bash
 git clone https://github.com/mikibonacci/k2y.git
@@ -25,18 +24,21 @@ cd k2y
 pip install -e .
 ```
 
-### With the legacy extras
+### Optional packages
 
-Reading a kcw.x output file from a path needs `ase-koopmans`, and the example scripts need `koopmans`. Both are installed by the `legacy` extra:
+Some routes need packages that are **not on PyPI** and so are not installed by `pip install k2y`. Install the ones you need by hand:
+
+| Package | Needed for | Install |
+|---|---|---|
+| `ase-koopmans` | Reading a kcw.x output file from a path (`set_koopmans_eval(path=...)`, `k2y generate --eval`) | `pip install git+https://github.com/mikibonacci/ase_koopmans.git@add/pKI_diag` |
+| `koopmans` | Running the example scripts (e.g. `00_koopmans_aiida.sh`) | `pip install git+https://github.com/mikibonacci/koopmans.git@aiida/kcp` |
+| `aiida-yambo` | The AiiDA route (`KcwQpDatabaseGenerator.from_aiida`, `k2y.aiida`) | `pip install git+https://github.com/mikibonacci/aiida-yambo.git@new_cleanup` |
+| `aiida-koopmans` | Running the AiiDA example (`examples/silicon_aiida_bse`) | `pip install git+https://github.com/mikibonacci/aiida-koopmans.git@working/before/refactoring` |
+
+The AiiDA route also needs `aiida-core`, which is on PyPI and comes with the `aiida` extra:
 
 ```bash
-pip install -e ".[legacy]"
-```
-
-### With optional AiiDA support
-
-```bash
-pip install -e ".[aiida]"
+pip install "k2y[aiida]"
 ```
 
 ### Verify the installation

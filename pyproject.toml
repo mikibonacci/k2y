@@ -35,24 +35,18 @@ dependencies = [
 "Bug Tracker" = "https://github.com/mikibonacci/k2y/issues"
 
 [project.optional-dependencies]
-# Needed only for KcwQpDatabaseGenerator.set_koopmans_eval's file-path route,
-# which reads a kcw.x output file directly via ase_koopmans.io. The AiiDA
-# route (KcwQpDatabaseGenerator.from_aiida) reads pre-parsed output_parameters
-# and never imports ase_koopmans. The `koopmans` fork is also kept here because
-# the example scripts (examples/silicon_aiida_bse/00_koopmans_aiida.sh) call it.
-legacy = [
-    "ase-koopmans @ git+https://github.com/mikibonacci/ase_koopmans.git@add/pKI_diag#egg=ase-koopmans",
-    "koopmans @ git+https://github.com/mikibonacci/koopmans.git@aiida/kcp",
-]
+# No extra may name a git URL: PyPI refuses a distribution whose metadata
+# carries a direct-URL requirement. The git-only packages k2y can work with
+# (ase-koopmans for reading a kcw.x output file from a path, aiida-yambo for
+# the AiiDA route, koopmans and aiida-koopmans for the examples) are
+# installed by hand; see
+# docs/installation_quickstart/quickstart.md.
 aiida = [
     "aiida-core>=2.0",
-    "aiida-koopmans @ git+https://github.com/mikibonacci/aiida-koopmans.git@working/before/refactoring#egg=aiida-koopmans",
-    "aiida-yambo @ git+https://github.com/mikibonacci/aiida-yambo.git@new_cleanup#egg=aiida-yambo",
 ]
 testing = [
     "pytest>=7.0",
     "pytest-cov",
-    "k2y[legacy]",  # the shared test fixture reads a kcw.x output file from a path
 ]
 dev = [
     "k2y[testing]",

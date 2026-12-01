@@ -714,9 +714,9 @@ class KcwQpDatabaseGenerator:
                 from ase_koopmans import io
             except ImportError as e:
                 raise ImportError(
-                    "Reading a kcw.x output file from a path needs the 'legacy' "
-                    "extra: pip install \"k2y[legacy]\". Pass output_ase instead "
-                    "to avoid this dependency."
+                    "Reading a kcw.x output file from a path needs ase-koopmans: "
+                    "pip install git+https://github.com/mikibonacci/ase_koopmans.git@add/pKI_diag"
+                    " -- or pass output_ase instead to avoid this dependency."
                 ) from e
 
             path = Path(path)
