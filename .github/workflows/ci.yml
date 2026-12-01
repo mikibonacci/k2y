@@ -22,6 +22,10 @@ jobs:
     - name: Install python dependencies
       run: |
         pip install --upgrade pip
+        # The shared test fixture reads a kcw.x output file from a path, which
+        # needs the ase-koopmans fork. It is git-only, so it cannot be a
+        # dependency of the PyPI distribution and is installed here instead.
+        pip install "git+https://github.com/mikibonacci/ase_koopmans.git@add/pKI_diag"
         pip install -e .[testing]
 
     - name: Run test suite
