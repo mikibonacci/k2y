@@ -754,25 +754,22 @@ class KcwQpDatabaseGenerator:
     
     def set_kpoints_from_pwinput(self, pwinput_path:str):
         """
-        Extract and store k-points from the pw.x input file used for the KCW calculation.
-        
-        This method uses the extract_kpoints utility to read k-points from
-        the pw.x input file of the KCW run (e.g., pwnscf.in) and stores them in the 
-        kpoints_grid_kcw attribute along with the k-point type.
+        Load the KCW grid from a pw.x input file or data-file-schema.xml.
 
-        NB: the k-points should be in crystal coordinates.
+        Automatic grids use the saved pw.x output. XML points are converted
+        to crystal coordinates in the order of the eigenvalues.
         
         Parameters
         ----------
         pwinput_path : str
-            Path to the pw.x input file used for the KCW calculation
+            Path to the pw.x input or XML output used for the KCW calculation
             
         Attributes set
         --------------
         kpoints_grid_kcw : np.ndarray
             Array of k-points with shape (nk, 3)
         kpoints_type : str
-            Type of k-points (e.g., 'crystal', 'tpiba', 'automatic')
+            Type of k-points (e.g., 'crystal' or 'tpiba')
         """
         from .extract_kpoints import extract_kpoints_from_pwin
         
