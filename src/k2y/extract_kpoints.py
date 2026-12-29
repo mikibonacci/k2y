@@ -1,25 +1,74 @@
 #!/usr/bin/env python3
 """
-Utility to extract k-points from Quantum ESPRESSO pw.x nscf input files.
-
-This script reads a pw.x input file and extracts the k-points (first 3 columns only),
-which represent the k-point coordinates in crystal or cartesian units.
+Extract k-points from Quantum ESPRESSO pw.x input or data-file-schema.xml.
 """
 
 import argparse
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 import numpy as np
 
 
+def _xml_vector(parent, name):
+    text = parent.findtext(f'{{*}}{name}', default='')
+    fields = text.split()
+    if len(fields) != 3:
+        raise ValueError(f"Expected three coordinates in {name}")
+    vector = [float(x) for x in fields]
+    if not np.isfinite(vector).all():
+        raise ValueError(f"Non-finite coordinates in {name}")
+    return vector
+
+
+def _read_pw_xml(path):
+    """Keep the order of the eigenvalues, including symmetry reduction."""
+    root = ET.parse(path).getroot()
+    lattice = root.find('{*}output/{*}basis_set/{*}reciprocal_lattice')
+    bands = root.find('{*}output/{*}band_structure')
+    if lattice is None or bands is None:
+        raise ValueError(f"Missing reciprocal_lattice or band_structure in {path}")
+
+    basis = np.array([_xml_vector(lattice, name) for name in ('b1', 'b2', 'b3')])
+    points = [_xml_vector(ks, 'k_point') for ks in bands.findall('{*}ks_energies')]
+    nks = bands.findtext('{*}nks')
+    if not points or (nks is not None and len(points) != int(nks)):
+        raise ValueError(f"Found {len(points)} k-points for nks={nks} in {path}")
+
+    # QE writes both the k-points and reciprocal vectors in units of 2*pi/alat.
+    # Each row satisfies k_cartesian = k_crystal @ basis.
+    try:
+        return np.linalg.solve(basis.T, np.asarray(points).T).T, 'crystal'
+    except np.linalg.LinAlgError as exc:
+        raise ValueError(f"Singular reciprocal lattice in {path}") from exc
+
+
+def _automatic_grid(filepath):
+    from ase.io.espresso import read_fortran_namelist
+
+    with filepath.open() as stream:
+        namelists, _ = read_fortran_namelist(stream)
+    control = namelists.get('control', {})
+    prefix = control.get('prefix', 'pwscf')
+    outdir = Path(control.get('outdir', '.'))
+    xml = filepath.parent / outdir / f'{prefix}.save' / 'data-file-schema.xml'
+    if not xml.is_file():
+        raise FileNotFoundError(
+            f"K_POINTS automatic requires the pw.x output. Expected {xml}. "
+            "If the run directory differs, pass data-file-schema.xml directly."
+        )
+    return _read_pw_xml(xml)
+
+
 def extract_kpoints_from_pwin(filepath, output_format='txt'):
     """
-    Extract k-points from a pw.x input file.
+    Extract k-points from a pw.x input file or the saved XML output.
     
     Parameters
     ----------
     filepath : str or Path
-        Path to the pw.x input file
+        Path to the pw.x input or data-file-schema.xml. Automatic grids
+        use the XML in outdir/prefix.save relative to the input file.
     output_format : str
         Output format: 'txt' (plain text), 'numpy' (npy file), or 'list' (Python list)
     
@@ -28,12 +77,15 @@ def extract_kpoints_from_pwin(filepath, output_format='txt'):
     kpoints : np.ndarray
         Array of shape (nk, 3) containing k-point coordinates
     kpoints_type : str
-        Type of k-points ('crystal', 'tpiba', 'automatic', etc.)
+        Type of k-points ('crystal' for XML, otherwise the explicit card type).
     """
     filepath = Path(filepath)
     
     if not filepath.exists():
         raise FileNotFoundError(f"File not found: {filepath}")
+
+    if filepath.suffix.lower() == '.xml':
+        return _read_pw_xml(filepath)
     
     with open(filepath, 'r') as f:
         lines = f.readlines()
@@ -46,11 +98,10 @@ def extract_kpoints_from_pwin(filepath, output_format='txt'):
         if line.strip().upper().startswith('K_POINTS'):
             kpoints_line_idx = i
             # Extract k-points type (crystal, tpiba, etc.)
-            parts = line.strip().split()
-            if len(parts) > 1:
-                kpoints_type = parts[1].lower()
-            else:
-                kpoints_type = 'tpiba'  # default
+            option = line.strip()[len('K_POINTS'):].partition('!')[0].strip(' {}()\t')
+            kpoints_type = option.lower() or 'tpiba'
+            if kpoints_type == 'automatic':
+                return _automatic_grid(filepath)
             break
     
     if kpoints_line_idx is None:
@@ -149,7 +200,7 @@ Examples:
     parser.add_argument(
         'input_file',
         type=str,
-        help="Path to pw.x input file (e.g., pwnscf.in)"
+        help="Path to pw.x input file or data-file-schema.xml"
     )
     
     parser.add_argument(

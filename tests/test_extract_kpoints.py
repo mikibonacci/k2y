@@ -129,3 +129,65 @@ def test_weights_not_included_in_output(tmp_path):
     kpts, _ = extract_kpoints_from_pwin(p)
     assert kpts.shape == (3, 3)
     np.testing.assert_allclose(kpts[2], [0.5, 0.5, 0.0])
+
+
+# The input mesh does not tell us which points survived symmetry reduction
+# or their order. Use a non-orthogonal basis to catch a transposed conversion.
+PW_XML = """\
+<espresso>
+  <input><k_points_IBZ><k_point>9 9 9</k_point></k_points_IBZ></input>
+  <output>
+    <basis_set>
+      <reciprocal_lattice>
+        <b1>1 1 0</b1><b2>0 2 0</b2><b3>0 0 2</b3>
+      </reciprocal_lattice>
+    </basis_set>
+    <band_structure>
+      <nks>2</nks>
+      <ks_energies><k_point weight="0.7">-0.25 0.75 0.25</k_point></ks_energies>
+      <ks_energies><k_point weight="0.3">0.5 1 0.5</k_point></ks_energies>
+    </band_structure>
+  </output>
+</espresso>
+"""
+
+
+def test_pw_xml_uses_output_order_and_crystal_coordinates(tmp_path):
+    xml = tmp_path / "data-file-schema.xml"
+    xml.write_text(PW_XML.replace("<espresso>", '<espresso xmlns="urn:pw">'))
+    points, kind = extract_kpoints_from_pwin(xml)
+    assert kind == "crystal"
+    np.testing.assert_allclose(points, [[-0.25, 0.5, 0.125], [0.5, 0.25, 0.25]])
+
+
+@pytest.mark.parametrize("card", ["K_POINTS automatic", "K_POINTS {automatic}", "K_POINTS (automatic)"])
+def test_automatic_uses_the_saved_grid(tmp_path, card):
+    infile = tmp_path / "nscf.in"
+    infile.write_text(
+        "&CONTROL\n prefix='Si', outdir='./scratch'\n/\n"
+        f"{card}\n18 18 1 0 0 0\nATOMIC_POSITIONS crystal\nSi 0 0 0\n"
+    )
+    save = tmp_path / "scratch" / "Si.save"
+    save.mkdir(parents=True)
+    (save / "data-file-schema.xml").write_text(PW_XML)
+    points, kind = extract_kpoints_from_pwin(infile)
+    assert kind == "crystal"
+    np.testing.assert_allclose(points, [[-0.25, 0.5, 0.125], [0.5, 0.25, 0.25]])
+
+
+def test_automatic_without_output_reports_which_file_is_needed(tmp_path):
+    infile = _write_pwin(tmp_path, "K_POINTS automatic\n18 18 1 0 0 0\n")
+    with pytest.raises(FileNotFoundError, match="data-file-schema.xml"):
+        extract_kpoints_from_pwin(infile)
+
+
+@pytest.mark.parametrize("broken, message", [
+    (PW_XML.replace("<nks>2", "<nks>3"), "nks"),
+    (PW_XML.replace("0.5 1 0.5", "0.5 1"), "k_point"),
+    (PW_XML.replace("0 0 2", "0 0 0"), "reciprocal"),
+])
+def test_bad_output_does_not_return_a_partial_grid(tmp_path, broken, message):
+    xml = tmp_path / "data-file-schema.xml"
+    xml.write_text(broken)
+    with pytest.raises(ValueError, match=message):
+        extract_kpoints_from_pwin(xml)

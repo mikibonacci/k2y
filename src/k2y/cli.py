@@ -38,8 +38,8 @@ def main():
                    '(must be readable by ase_koopmans.io, typically a .kho file). '
                    'Required in file mode (or hybrid AiiDA/file mode).')
 @click.option('--pwinput', type=click.Path(), default=None,
-              help='Path to the pw.x input file used for the KCW calculation. '
-                   'Must contain the same k-point grid as the KCW run. Required in file mode.')
+              help='Path to the pw.x input or data-file-schema.xml for the KCW run. '
+                   'Automatic grids require the saved XML. Required in file mode.')
 # --- AiiDA-mode inputs ------------------------------------------------------
 @click.option('--yambo-pk', type=int, default=None,
               help='AiiDA node PK of the Yambo calculation. '

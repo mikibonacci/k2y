@@ -76,6 +76,13 @@ k2y generate \
     --output   ndb.QP
 ```
 
+For `K_POINTS automatic`, pass the XML output of the **same** pw.x run,
+for example `--pwinput scratch/Si.save/data-file-schema.xml`. This preserves
+the order of the calculated k-points after symmetry reduction. If you pass
+the input file instead, k2y looks for `outdir/prefix.save/data-file-schema.xml`
+relative to the input file, with defaults `.` and `pwscf`. Use the XML path
+directly if you ran pw.x from another directory or moved its output.
+
 Then place `ndb.QP` in your Yambo run directory and point to it in `yambo.in`:
 
 ```text
